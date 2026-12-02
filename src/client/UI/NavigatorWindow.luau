@@ -2009,6 +2009,19 @@ function NavigatorWindow.new(
 		Bevel = Color3.fromRGB(14, 28, 10),
 	}
 
+	-- NOTE: NavigatorInstance 'self' does not exist yet during UI construction
+	-- (it is only assembled in the state table at the end of NavigatorWindow.new).
+	-- Use local wizard-state variables here; they are copied to self._create* below.
+	local createPage = 0
+	local createName = ""
+	local createDesc = ""
+	local createCategory = "Guest Rooms"
+	local createDisplayName = true
+	local createDoorMode = "open"
+	local createFurnitureMove = false
+	local selectedModelId = "model_a"
+	local selectedCap = 25
+
 	local function romLabel(parent, name, text, size, position, textSize, color, bold, xAlign)
 		local lbl = ClassicTheme.createLabel(parent, name, text, size, position, textSize or 11, bold, color or ROM_COL.Text, xAlign)
 		lbl:SetAttribute("ZOffset", 9)
@@ -2137,7 +2150,7 @@ function NavigatorWindow.new(
 	local createPages = { [0] = page0, [1] = page1, [2] = page2, [3] = page3, [4] = page4 }
 
 	local function showCreatePage(page: number)
-		self._createPage = page
+		createPage = page
 		for p, fr in pairs(createPages) do
 			fr.Visible = (p == page)
 		end
@@ -2232,7 +2245,7 @@ function NavigatorWindow.new(
 	catDrop.BorderSizePixel = 1
 	catDrop.BorderColor3 = ROM_COL.Bevel
 	catDrop.Font = ClassicTheme.FontMain
-	catDrop.Text = self._createCategory
+	catDrop.Text = createCategory
 	catDrop.TextSize = 11
 	catDrop.TextColor3 = ROM_COL.Text
 	catDrop.TextXAlignment = Enum.TextXAlignment.Left
@@ -2250,13 +2263,13 @@ function NavigatorWindow.new(
 	catArrow.Parent = page1
 
 	local dispLbl = romLabel(page1, "DispLbl", "Do you want your name to be displayed with the room?", UDim2.fromOffset(260, 11), UDim2.fromOffset(10, 138), 10, ROM_COL.Text, false)
-	local radioYes = romRadio(page1, "RadioYes", 148, 138, self._createDisplayName == true, 10)
+	local radioYes = romRadio(page1, "RadioYes", 148, 138, createDisplayName == true, 10)
 	local radioYesLbl = romLabel(page1, "RadioYesLbl", "Yes", UDim2.fromOffset(20, 11), UDim2.fromOffset(164, 138), 10, ROM_COL.Text, false)
-	local radioNo = romRadio(page1, "RadioNo", 212, 138, self._createDisplayName == false, 10)
+	local radioNo = romRadio(page1, "RadioNo", 212, 138, createDisplayName == false, 10)
 	local radioNoLbl = romLabel(page1, "RadioNoLbl", "No", UDim2.fromOffset(20, 11), UDim2.fromOffset(228, 138), 10, ROM_COL.Text, false)
 
 	local function setDisplayName(yes: boolean)
-		self._createDisplayName = yes
+		createDisplayName = yes
 		RealV7SpriteCache.applySprite(radioYes, "ui_chrome", if yes then "radio_on" else "radio_off")
 		RealV7SpriteCache.applySprite(radioNo, "ui_chrome", if yes then "radio_off" else "radio_on")
 	end
@@ -2279,8 +2292,8 @@ function NavigatorWindow.new(
 		if #rName < 2 then
 			return
 		end
-		self._createName = rName
-		self._createDesc = string.match(descInput.Text, "^%s*(.-)%s*$") or ""
+		createName = rName
+		createDesc = string.match(descInput.Text, "^%s*(.-)%s*$") or ""
 		showCreatePage(2)
 	end)
 
@@ -2337,14 +2350,14 @@ function NavigatorWindow.new(
 	local guestLayoutIds = RoomModels.GuestModelIds
 	local layoutIdx = 1
 	for i, id in ipairs(guestLayoutIds) do
-		if id == self._selectedModelId then
+		if id == selectedModelId then
 			layoutIdx = i
 		end
 	end
 
 	local function refreshLayoutPage()
 		local mId = guestLayoutIds[layoutIdx]
-		self._selectedModelId = mId
+		selectedModelId = mId
 		local m = RoomModels[mId]
 		RealV7SpriteCache.applySprite(layoutImg, "ui_chrome", "nav_ico_roomomatic")
 		local w = if m ~= nil then 19 else 14
@@ -2377,15 +2390,15 @@ function NavigatorWindow.new(
 	-- ------------------------------------------------------------------------
 	local page3Hdr = romLabel(page3, "RomPage3Hdr", "Security", UDim2.fromOffset(120, 13), UDim2.fromOffset(10, 30), 11, ROM_COL.Text, true)
 
-	local radioOpen = romRadio(page3, "RadioOpen", 18, 60, self._createDoorMode == "open", 10)
+	local radioOpen = romRadio(page3, "RadioOpen", 18, 60, createDoorMode == "open", 10)
 	local radioOpenLbl = romLabel(page3, "RadioOpenLbl", "Door open", UDim2.fromOffset(80, 11), UDim2.fromOffset(34, 60), 11, ROM_COL.Text, false)
-	local radioLocked = romRadio(page3, "RadioLocked", 18, 78, self._createDoorMode == "locked", 10)
+	local radioLocked = romRadio(page3, "RadioLocked", 18, 78, createDoorMode == "locked", 10)
 	local radioLockedLbl = romLabel(page3, "RadioLockedLbl", "Door locked - visitors have to ring doorbell", UDim2.fromOffset(230, 11), UDim2.fromOffset(34, 78), 11, ROM_COL.Text, false)
-	local radioPass = romRadio(page3, "RadioPass", 18, 96, self._createDoorMode == "password", 10)
+	local radioPass = romRadio(page3, "RadioPass", 18, 96, createDoorMode == "password", 10)
 	local radioPassLbl = romLabel(page3, "RadioPassLbl", "Password for selected", UDim2.fromOffset(130, 11), UDim2.fromOffset(34, 96), 11, ROM_COL.Text, false)
 
 	local function setDoorMode(mode: string)
-		self._createDoorMode = mode
+		createDoorMode = mode
 		RealV7SpriteCache.applySprite(radioOpen, "ui_chrome", if mode == "open" then "radio_on" else "radio_off")
 		RealV7SpriteCache.applySprite(radioLocked, "ui_chrome", if mode == "locked" then "radio_on" else "radio_off")
 		RealV7SpriteCache.applySprite(radioPass, "ui_chrome", if mode == "password" then "radio_on" else "radio_off")
@@ -2394,14 +2407,14 @@ function NavigatorWindow.new(
 	radioLocked.MouseButton1Click:Connect(function() setDoorMode("locked") end)
 	radioPass.MouseButton1Click:Connect(function() setDoorMode("password") end)
 
-	local chkFurniture = romCheckbox(page3, "ChkFurniture", 18, 122, self._createFurnitureMove, 10)
+	local chkFurniture = romCheckbox(page3, "ChkFurniture", 18, 122, createFurnitureMove, 10)
 	local chkFurnitureLbl = romLabel(page3, "ChkFurnitureLbl",
 		"Let other people move your furniture and place their own. (Furniture cannot be stolen.)",
 		UDim2.fromOffset(290, 22), UDim2.fromOffset(36, 120), 10, ROM_COL.Text, false)
-	local furnitureToggled = self._createFurnitureMove == true
+	local furnitureToggled = createFurnitureMove == true
 	chkFurniture.MouseButton1Click:Connect(function()
 		furnitureToggled = not furnitureToggled
-		self._createFurnitureMove = furnitureToggled
+		createFurnitureMove = furnitureToggled
 		RealV7SpriteCache.applySprite(chkFurniture, "ui_chrome", if furnitureToggled then "checkbox_on" else "checkbox_off")
 	end)
 
@@ -2412,12 +2425,12 @@ function NavigatorWindow.new(
 		showCreatePage(2)
 	end)
 	btnDone3.MouseButton1Click:Connect(function()
-		local rName = string.match(self._createName, "^%s*(.-)%s*$") or ""
+		local rName = string.match(createName, "^%s*(.-)%s*$") or ""
 		if #rName < 2 then
 			showCreatePage(1)
 			return
 		end
-		callbacks.onCreateRoom(rName, self._createDesc, self._selectedModelId, self._selectedCap)
+		callbacks.onCreateRoom(rName, createDesc, selectedModelId, selectedCap)
 		showCreatePage(4)
 	end)
 
@@ -2428,7 +2441,7 @@ function NavigatorWindow.new(
 		"Congratulations! You're now the proud owner of your own Habbo Hotel room.",
 		UDim2.fromOffset(300, 24), UDim2.fromOffset(21, 70), 11, ROM_COL.Text, true)
 
-	local roomNameLbl = romLabel(page4, "RomRoomNameLbl", "Room name: " .. self._createName, UDim2.fromOffset(200, 13), UDim2.fromOffset(21, 100), 11, ROM_COL.TextMuted, false)
+	local roomNameLbl = romLabel(page4, "RomRoomNameLbl", "Room name: " .. createName, UDim2.fromOffset(200, 13), UDim2.fromOffset(21, 100), 11, ROM_COL.TextMuted, false)
 
 	local btnDone4 = romButton(page4, "RomDone4", "Done", 80, 19, 28, 204, 10)
 	local btnGoRoom4 = romButton(page4, "RomGoRoom4", "Go to your room", 130, 19, 184, 204, 10)
@@ -2566,13 +2579,13 @@ function NavigatorWindow.new(
 		_roomsSubTab = "categories",
 		_selectedGuestCatId = nil,
 		_creatingRoom = false,
-		_createPage = 0,
-		_createName = "",
-		_createDesc = "",
-		_createCategory = "Guest Rooms",
-		_createDisplayName = true,
-		_createDoorMode = "open",
-		_createFurnitureMove = false,
+		_createPage = createPage,
+		_createName = createName,
+		_createDesc = createDesc,
+		_createCategory = createCategory,
+		_createDisplayName = createDisplayName,
+		_createDoorMode = createDoorMode,
+		_createFurnitureMove = createFurnitureMove,
 		_hideFullRooms = false,
 		_searchQuery = "",
 		_rooms = {},
@@ -2622,8 +2635,8 @@ function NavigatorWindow.new(
 		_roomsScroll = roomsScroll,
 		_roomsScrollbar = roomsScrollbar,
 		_createPanel = createPanel,
-		_selectedModelId = "model_a",
-		_selectedCap = 25,
+		_selectedModelId = selectedModelId,
+		_selectedCap = selectedCap,
 		_createPages = createPages,
 		_nameInput = nameInput,
 		_descInput = descInput,
