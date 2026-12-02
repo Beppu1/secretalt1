@@ -1994,6 +1994,19 @@ function NavigatorWindow.new(
 
 	local roomsScrollbar = buildV7Scrollbar(roomsListCard, "RoomsScrollbar", roomsScroll, 320, 21, 212, 8)
 
+	-- NOTE: NavigatorInstance 'self' does not exist yet during UI construction
+	-- (it is only assembled in the state table at the end of NavigatorWindow.new).
+	-- Use local wizard-state variables here; they are copied to self._create* below.
+	local createPage = 0
+	local createName = ""
+	local createDesc = ""
+	local createCategory = "Guest Rooms"
+	local createDisplayName = true
+	local createDoorMode = "open"
+	local createFurnitureMove = false
+	local selectedModelId = "model_a"
+	local selectedCap = 25
+
 	-- -------------------------------------------------------------------------
 	-- 2C. ROOM-O-MATIC CREATE GUEST ROOM VIEW
 	-- -------------------------------------------------------------------------
