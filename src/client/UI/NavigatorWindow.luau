@@ -2711,7 +2711,7 @@ function NavigatorWindow.new(
 
 	createOwnRoomBtn.MouseButton1Click:Connect(function()
 		self._creatingRoom = true
-		self._createPage = 0
+		showCreatePage(0)
 		refreshRoomsSubView(self)
 	end)
 	searchBox:GetPropertyChangedSignal("Text"):Connect(function()
