@@ -93,6 +93,13 @@ type NavigatorState = {
 	_roomsSubTab: NavigatorRoomsSubTab,
 	_selectedGuestCatId: string?,
 	_creatingRoom: boolean,
+	_createPage: number, -- Room-O-Matic wizard page (0..4)
+	_createName: string,
+	_createDesc: string,
+	_createCategory: string,
+	_createDisplayName: boolean,
+	_createDoorMode: string, -- "open" | "locked" | "password"
+	_createFurnitureMove: boolean,
 	_hideFullRooms: boolean,
 	_searchQuery: string,
 	_rooms: { any },
@@ -148,11 +155,9 @@ type NavigatorState = {
 	_createPanel: Frame,
 	_selectedModelId: string,
 	_selectedCap: number,
-	_modelButtons: { [string]: TextButton },
-	_capButtons: { [number]: TextButton },
+	_createPages: { [number]: Frame },
 	_nameInput: TextBox,
 	_descInput: TextBox,
-	_statusLabel: TextLabel,
 	-- Bottom info / detail panel
 	_infoPanel: Frame,
 	_infoArt: ImageLabel,
@@ -1377,16 +1382,9 @@ local function rebuildRoomsList(self: NavigatorState)
 end
 
 local function refreshCreateSelectors(self: NavigatorState)
-	for mId, btn in self._modelButtons do
-		local active = (mId == self._selectedModelId)
-		btn.BackgroundColor3 = if active then ClassicTheme.Colors.TitleBarBg else NAV_COL.ButtonBg
-		btn.TextColor3 = if active then NAV_COL.TextWhite else NAV_COL.TextDark
-	end
-	for cap, btn in self._capButtons do
-		local active = (cap == self._selectedCap)
-		btn.BackgroundColor3 = if active then ClassicTheme.Colors.TitleBarBg else NAV_COL.ButtonBg
-		btn.TextColor3 = if active then NAV_COL.TextWhite else NAV_COL.TextDark
-	end
+	-- Room-O-Matic layout selection is handled by the page-2 layout preview
+	-- (left/right arrows cycling RoomModels.GuestModelIds). No model/cap pill
+	-- buttons remain in the wizard, so this is a no-op kept for call stability.
 end
 
 local function refreshPublicLayout(self: NavigatorState)
@@ -1994,6 +1992,23 @@ function NavigatorWindow.new(
 
 	local roomsScrollbar = buildV7Scrollbar(roomsListCard, "RoomsScrollbar", roomsScroll, 320, 21, 212, 8)
 
+	-- =========================================================================
+	-- 2C. ROOM-O-MATIC WIZARD (5 pages, image-accurate to hh_roomomatic.cst)
+	--   Page 0: Intro / Welcome            (Cancel | Start)
+	--   Page 1: Create Your Own Room       (1/3)   (Cancel | 1/3 | Start)
+	--   Page 2: Choose the layout          (2/3)   (Previous | 2/3 | Next)
+	--   Page 3: Security                   (3/3)   (Previous | 3/3 | Done)
+	--   Page 4: Congratulations                       (Done | Go to your room)
+	-- =========================================================================
+	local ROM_COL = {
+		ScreenBg = Color3.fromRGB(30, 56, 22),
+		PanelBg = Color3.fromRGB(46, 78, 34),
+		Text = Color3.fromRGB(255, 255, 255),
+		TextMuted = Color3.fromRGB(186, 206, 178),
+		Title = Color3.fromRGB(244, 224, 130),
+		Bevel = Color3.fromRGB(14, 28, 10),
+	}
+
 	-- NOTE: NavigatorInstance 'self' does not exist yet during UI construction
 	-- (it is only assembled in the state table at the end of NavigatorWindow.new).
 	-- Use local wizard-state variables here; they are copied to self._create* below.
@@ -2007,99 +2022,441 @@ function NavigatorWindow.new(
 	local selectedModelId = "model_a"
 	local selectedCap = 25
 
-	-- -------------------------------------------------------------------------
-	-- 2C. ROOM-O-MATIC CREATE GUEST ROOM VIEW
-	-- -------------------------------------------------------------------------
+	local function romLabel(parent, name, text, size, position, textSize, color, bold, xAlign)
+		local lbl = ClassicTheme.createLabel(parent, name, text, size, position, textSize or 11, bold, color or ROM_COL.Text, xAlign)
+		lbl:SetAttribute("ZOffset", 9)
+		return lbl
+	end
+
+	local function romButton(parent, name, text, width, height, posX, posY, zOff)
+		local btn = createHabboBevelButton(parent, name, text, width, height, posX, posY, zOff)
+		btn.BackgroundColor3 = Color3.fromRGB(238, 238, 238)
+		return btn
+	end
+
+	local function romRadio(parent, name, posX, posY, selected, zOff)
+		local radio = Instance.new("ImageLabel")
+		radio.Name = name
+		radio.Size = UDim2.fromOffset(12, 12)
+		radio.Position = UDim2.fromOffset(posX, posY)
+		radio.BackgroundTransparency = 1
+		radio.ResampleMode = Enum.ResamplerMode.Pixelated
+		RealV7SpriteCache.applySprite(radio, "ui_chrome", if selected then "radio_on" else "radio_off")
+		radio:SetAttribute("ZOffset", zOff)
+		radio.Parent = parent
+		return radio
+	end
+
+	local function romCheckbox(parent, name, posX, posY, checked, zOff)
+		local box = Instance.new("ImageLabel")
+		box.Name = name
+		box.Size = UDim2.fromOffset(12, 12)
+		box.Position = UDim2.fromOffset(posX, posY)
+		box.BackgroundTransparency = 1
+		box.ResampleMode = Enum.ResamplerMode.Pixelated
+		RealV7SpriteCache.applySprite(box, "ui_chrome", if checked then "checkbox_on" else "checkbox_off")
+		box:SetAttribute("ZOffset", zOff)
+		box.Parent = parent
+		return box
+	end
+
+	local function roomTileCount(modelId: string): number
+		local m = RoomModels[modelId]
+		if m == nil then
+			return 0
+		end
+		local n = 0
+		for i = 1, #m.heightmap do
+			local c = m.heightmap:sub(i, i)
+			if c ~= "x" and c ~= "\n" and c ~= "\r" then
+				n += 1
+			end
+		end
+		return n
+	end
+
+	local function createPage(name: string): Frame
+		local page = Instance.new("Frame")
+		page.Name = name
+		page.Size = UDim2.fromOffset(342, 237)
+		page.Position = UDim2.fromOffset(0, 0)
+		page.BackgroundColor3 = ROM_COL.ScreenBg
+		page.BorderSizePixel = 0
+		page.Visible = false
+		page:SetAttribute("ZOffset", 9)
+		page.Parent = createPanel
+		return page
+	end
+
 	local createPanel = Instance.new("Frame")
 	createPanel.Name = "CreatePanel"
 	createPanel.Size = UDim2.fromOffset(342, 237)
 	createPanel.Position = UDim2.fromOffset(0, 80)
-	createPanel.BackgroundColor3 = NAV_COL.ListCardBg
+	createPanel.BackgroundColor3 = ROM_COL.ScreenBg
 	createPanel.BorderSizePixel = 0
 	createPanel.Visible = false
 	createPanel:SetAttribute("ZOffset", 9)
-	addCorner(createPanel, 6)
-	addStroke(createPanel, NAV_COL.BorderDark, 1)
 	createPanel.Parent = roomsView
 
-	local crHdr = ClassicTheme.createLabel(
-		createPanel,
-		"CrHdr",
-		"Room-o-Matic: Create Your Own Room",
-		UDim2.fromOffset(240, 14),
-		UDim2.fromOffset(10, 7),
-		11,
-		true,
-		ClassicTheme.Colors.TitleBarBg
-	)
-	crHdr:SetAttribute("ZOffset", 10)
+	local titleBar = Instance.new("Frame")
+	titleBar.Name = "RomTitleBar"
+	titleBar.Size = UDim2.fromOffset(342, 20)
+	titleBar.Position = UDim2.fromOffset(0, 0)
+	titleBar.BackgroundTransparency = 1
+	titleBar:SetAttribute("ZOffset", 10)
+	titleBar.Parent = createPanel
 
-	local backCreateBtn = createHabboBevelButton(createPanel, "BackCreateBtn", "< Back", 54, 17, 279, 5, 10)
+	local romTitle = Instance.new("TextLabel")
+	romTitle.Name = "RomTitle"
+	romTitle.Size = UDim2.fromOffset(150, 13)
+	romTitle.Position = UDim2.fromOffset(96, 4)
+	romTitle.BackgroundTransparency = 1
+	romTitle.Font = ClassicTheme.FontBold
+	romTitle.Text = "ROOM-O-MATIC"
+	romTitle.TextSize = 11
+	romTitle.TextColor3 = ROM_COL.Title
+	romTitle.TextXAlignment = Enum.TextXAlignment.Center
+	romTitle:SetAttribute("ZOffset", 11)
+	romTitle.Parent = titleBar
 
-	local nmLbl = ClassicTheme.createLabel(createPanel, "NmLbl", "Room Name:", UDim2.fromOffset(100, 13), UDim2.fromOffset(10, 28), 10, true)
-	nmLbl:SetAttribute("ZOffset", 10)
-	local nameInput = ClassicTheme.createTextBox(createPanel, "NameInput", "My Classic Lounge", UDim2.fromOffset(322, 20), UDim2.fromOffset(10, 42))
+	local titleBevel = Instance.new("Frame")
+	titleBevel.Name = "RomTitleBevel"
+	titleBevel.Size = UDim2.fromOffset(150, 2)
+	titleBevel.Position = UDim2.fromOffset(96, 16)
+	titleBevel.BackgroundColor3 = ROM_COL.Bevel
+	titleBevel.BorderSizePixel = 0
+	titleBevel:SetAttribute("ZOffset", 11)
+	titleBevel.Parent = titleBar
+
+	local romClose = Instance.new("ImageButton")
+	romClose.Name = "RomClose"
+	romClose.Size = UDim2.fromOffset(13, 13)
+	romClose.Position = UDim2.fromOffset(322, 4)
+	romClose.BackgroundTransparency = 1
+	romClose.AutoButtonColor = false
+	RealV7SpriteCache.applySprite(romClose, "ui_chrome", "btn_close_up")
+	romClose:SetAttribute("ZOffset", 11)
+	romClose.Parent = titleBar
+	romClose.MouseButton1Click:Connect(function()
+		self._creatingRoom = false
+		refreshRoomsSubView(self)
+	end)
+
+	local page0 = createPage("RomPageIntro")
+	local page1 = createPage("RomPageCreate")
+	local page2 = createPage("RomPageLayout")
+	local page3 = createPage("RomPageSecurity")
+	local page4 = createPage("RomPageCongrats")
+	local createPages = { [0] = page0, [1] = page1, [2] = page2, [3] = page3, [4] = page4 }
+
+	local function showCreatePage(page: number)
+		createPage = page
+		for p, fr in pairs(createPages) do
+			fr.Visible = (p == page)
+		end
+	end
+
+	-- ------------------------------------------------------------------------
+	-- PAGE 0: INTRO / WELCOME  (matches Room-O-Matic welcome screen)
+	-- ------------------------------------------------------------------------
+	local introText = romLabel(page0, "RomIntroText",
+		"You can decorate and furnish your room however you like and no one can tell you to tidy up or turn the music down. It's up to you if you let everyone in or just a chosen few, or lock the door and chill by yourself. Get creating and in a couple of minutes you'll have your own Habbo Hotel space.",
+		UDim2.fromOffset(300, 72), UDim2.fromOffset(21, 34), 11, ROM_COL.Text, false)
+
+	local introDiv = Instance.new("Frame")
+	introDiv.Name = "RomIntroDiv"
+	introDiv.Size = UDim2.fromOffset(300, 1)
+	introDiv.Position = UDim2.fromOffset(21, 108)
+	introDiv.BackgroundColor3 = ROM_COL.Bevel
+	introDiv.BorderSizePixel = 0
+	introDiv:SetAttribute("ZOffset", 10)
+	introDiv.Parent = page0
+
+	local introQuoteLbl = romLabel(page0, "RomIntroQuoteLbl", "Here's what one Habbo says about her room:",
+		UDim2.fromOffset(300, 13), UDim2.fromOffset(21, 118), 11, ROM_COL.Text, true)
+
+	local avatarSize = 24
+	local avatarL = Instance.new("Frame")
+	avatarL.Name = "RomAvatarL"
+	avatarL.Size = UDim2.fromOffset(avatarSize, avatarSize)
+	avatarL.Position = UDim2.fromOffset(21, 136)
+	avatarL.BackgroundColor3 = ROM_COL.PanelBg
+	avatarL.BorderSizePixel = 1
+	avatarL.BorderColor3 = ROM_COL.Bevel
+	avatarL:SetAttribute("ZOffset", 10)
+	avatarL.Parent = page0
+
+	local quoteText = romLabel(page0, "RomQuoteText",
+		"My mates live miles away, but we can meet up in my room every Friday night and we don't have to worry about getting home afterwards.",
+		UDim2.fromOffset(200, 44), UDim2.fromOffset(56, 134), 11, ROM_COL.Text, false)
+
+	local quoteAttr = romLabel(page0, "RomQuoteAttr", "- PinkFruit",
+		UDim2.fromOffset(60, 13), UDim2.fromOffset(56, 180), 10, ROM_COL.TextMuted, false)
+
+	local avatarR = Instance.new("Frame")
+	avatarR.Name = "RomAvatarR"
+	avatarR.Size = UDim2.fromOffset(16, 28)
+	avatarR.Position = UDim2.fromOffset(305, 128)
+	avatarR.BackgroundColor3 = ROM_COL.PanelBg
+	avatarR.BorderSizePixel = 1
+	avatarR.BorderColor3 = ROM_COL.Bevel
+	avatarR:SetAttribute("ZOffset", 10)
+	avatarR.Parent = page0
+
+	local btnCancel0 = romButton(page0, "RomCancel0", "Cancel", 80, 19, 28, 204, 10)
+	local btnStart0 = romButton(page0, "RomStart0", "Start", 80, 19, 234, 204, 10)
+	local backCreateBtn = romButton(page0, "BackCreateBtn", "< Back", 80, 19, 120, 204, 10)
+
+	btnCancel0.MouseButton1Click:Connect(function()
+		self._creatingRoom = false
+		refreshRoomsSubView(self)
+	end)
+	btnStart0.MouseButton1Click:Connect(function()
+		showCreatePage(1)
+	end)
+	backCreateBtn.MouseButton1Click:Connect(function()
+		self._creatingRoom = false
+		refreshRoomsSubView(self)
+	end)
+
+	-- ------------------------------------------------------------------------
+	-- PAGE 1: CREATE YOUR OWN ROOM  (1/3)
+	-- ------------------------------------------------------------------------
+	local page1Hdr = romLabel(page1, "RomPage1Hdr", "Create Your Own Room", UDim2.fromOffset(200, 13), UDim2.fromOffset(10, 30), 11, ROM_COL.Text, true)
+	local page1Sub = romLabel(page1, "RomPage1Sub", "(You can change these settings later)", UDim2.fromOffset(220, 11), UDim2.fromOffset(10, 44), 9, ROM_COL.TextMuted, false)
+
+	local nmLbl = romLabel(page1, "NmLbl", "Room name:", UDim2.fromOffset(100, 11), UDim2.fromOffset(10, 60), 10, ROM_COL.Text, true)
+	local nameInput = ClassicTheme.createTextBox(page1, "NameInput", "My Classic Lounge", UDim2.fromOffset(240, 17), UDim2.fromOffset(92, 58))
 	nameInput:SetAttribute("ZOffset", 10)
 
-	local dsLbl = ClassicTheme.createLabel(createPanel, "DsLbl", "Description:", UDim2.fromOffset(100, 13), UDim2.fromOffset(10, 66), 10, true)
-	dsLbl:SetAttribute("ZOffset", 10)
-	local descInput = ClassicTheme.createTextBox(createPanel, "DescInput", "Come hang out & trade!", UDim2.fromOffset(322, 20), UDim2.fromOffset(10, 80))
+	local ownerLbl = romLabel(page1, "OwnerLbl", "Owner:", UDim2.fromOffset(100, 11), UDim2.fromOffset(10, 80), 10, ROM_COL.Text, true)
+	local ownerInput = ClassicTheme.createTextBox(page1, "OwnerInput", if callbacks.localUserName ~= nil and #callbacks.localUserName > 0 then callbacks.localUserName else "N3M1", UDim2.fromOffset(240, 17), UDim2.fromOffset(92, 78))
+	ownerInput.Text = if callbacks.localUserName ~= nil and #callbacks.localUserName > 0 then callbacks.localUserName else "N3M1"
+	ownerInput.PlaceholderText = ""
+	ownerInput.TextColor3 = ROM_COL.TextMuted
+	ownerInput:SetAttribute("ZOffset", 10)
+
+	local catLbl = romLabel(page1, "CatLbl", "Choose a category for your room.", UDim2.fromOffset(220, 11), UDim2.fromOffset(10, 100), 10, ROM_COL.Text, true)
+	local catDrop = Instance.new("TextButton")
+	catDrop.Name = "CatDrop"
+	catDrop.Size = UDim2.fromOffset(240, 17)
+	catDrop.Position = UDim2.fromOffset(92, 116)
+	catDrop.BackgroundColor3 = ROM_COL.PanelBg
+	catDrop.BorderSizePixel = 1
+	catDrop.BorderColor3 = ROM_COL.Bevel
+	catDrop.Font = ClassicTheme.FontMain
+	catDrop.Text = createCategory
+	catDrop.TextSize = 11
+	catDrop.TextColor3 = ROM_COL.Text
+	catDrop.TextXAlignment = Enum.TextXAlignment.Left
+	catDrop.AutoButtonColor = false
+	catDrop:SetAttribute("ZOffset", 10)
+	catDrop.Parent = page1
+	local catArrow = Instance.new("ImageLabel")
+	catArrow.Name = "CatArrow"
+	catArrow.Size = UDim2.fromOffset(13, 15)
+	catArrow.Position = UDim2.fromOffset(313, 116)
+	catArrow.BackgroundTransparency = 1
+	catArrow.ResampleMode = Enum.ResamplerMode.Pixelated
+	RealV7SpriteCache.applySprite(catArrow, "ui_chrome", "dropdown_arrow")
+	catArrow:SetAttribute("ZOffset", 11)
+	catArrow.Parent = page1
+
+	local dispLbl = romLabel(page1, "DispLbl", "Do you want your name to be displayed with the room?", UDim2.fromOffset(260, 11), UDim2.fromOffset(10, 138), 10, ROM_COL.Text, false)
+	local radioYes = romRadio(page1, "RadioYes", 148, 138, createDisplayName == true, 10)
+	local radioYesLbl = romLabel(page1, "RadioYesLbl", "Yes", UDim2.fromOffset(20, 11), UDim2.fromOffset(164, 138), 10, ROM_COL.Text, false)
+	local radioNo = romRadio(page1, "RadioNo", 212, 138, createDisplayName == false, 10)
+	local radioNoLbl = romLabel(page1, "RadioNoLbl", "No", UDim2.fromOffset(20, 11), UDim2.fromOffset(228, 138), 10, ROM_COL.Text, false)
+
+	local function setDisplayName(yes: boolean)
+		createDisplayName = yes
+		RealV7SpriteCache.applySprite(radioYes, "ui_chrome", if yes then "radio_on" else "radio_off")
+		RealV7SpriteCache.applySprite(radioNo, "ui_chrome", if yes then "radio_off" else "radio_on")
+	end
+	radioYes.MouseButton1Click:Connect(function() setDisplayName(true) end)
+	radioNo.MouseButton1Click:Connect(function() setDisplayName(false) end)
+
+	local dsLbl = romLabel(page1, "DsLbl", "Room description:", UDim2.fromOffset(160, 11), UDim2.fromOffset(10, 156), 10, ROM_COL.Text, true)
+	local descInput = ClassicTheme.createTextBox(page1, "DescInput", "Come hang out & trade!", UDim2.fromOffset(322, 44), UDim2.fromOffset(10, 170))
 	descInput:SetAttribute("ZOffset", 10)
 
-	local flLbl = ClassicTheme.createLabel(createPanel, "FlLbl", "Floorplan:", UDim2.fromOffset(120, 13), UDim2.fromOffset(10, 105), 10, true)
-	flLbl:SetAttribute("ZOffset", 10)
+	local btnCancel1 = romButton(page1, "RomCancel1", "Cancel", 80, 19, 28, 216, 10)
+	local btnStart1 = romButton(page1, "RomStart1", "Start", 80, 19, 234, 216, 10)
 
-	local modelButtons: { [string]: TextButton } = {}
-	for idx, mId in { "model_a", "model_b", "model_c" } do
-		local def = RoomModels[mId]
-		local mb = createHabboBevelButton(
-			createPanel,
-			"Model_" .. mId,
-			if def ~= nil then def.displayName else mId,
-			102,
-			19,
-			10 + (idx - 1) * 110,
-			119,
-			10
-		)
-		mb.TextSize = 10
-		modelButtons[mId] = mb
+	btnCancel1.MouseButton1Click:Connect(function()
+		self._creatingRoom = false
+		refreshRoomsSubView(self)
+	end)
+	btnStart1.MouseButton1Click:Connect(function()
+		local rName = string.match(nameInput.Text, "^%s*(.-)%s*$") or ""
+		if #rName < 2 then
+			return
+		end
+		createName = rName
+		createDesc = string.match(descInput.Text, "^%s*(.-)%s*$") or ""
+		showCreatePage(2)
+	end)
+
+	-- ------------------------------------------------------------------------
+	-- PAGE 2: CHOOSE THE LAYOUT  (2/3)
+	-- ------------------------------------------------------------------------
+	local page2Hdr = romLabel(page2, "RomPage2Hdr", "Choose the layout of your room", UDim2.fromOffset(240, 13), UDim2.fromOffset(10, 30), 11, ROM_COL.Text, true)
+
+	local layoutPreview = Instance.new("Frame")
+	layoutPreview.Name = "LayoutPreview"
+	layoutPreview.Size = UDim2.fromOffset(116, 80)
+	layoutPreview.Position = UDim2.fromOffset(113, 56)
+	layoutPreview.BackgroundColor3 = ROM_COL.PanelBg
+	layoutPreview.BorderSizePixel = 1
+	layoutPreview.BorderColor3 = ROM_COL.Bevel
+	layoutPreview:SetAttribute("ZOffset", 10)
+	layoutPreview.Parent = page2
+
+	local layoutImg = Instance.new("ImageLabel")
+	layoutImg.Name = "LayoutImg"
+	layoutImg.Size = UDim2.fromOffset(112, 76)
+	layoutImg.Position = UDim2.fromOffset(2, 2)
+	layoutImg.BackgroundTransparency = 1
+	layoutImg.ResampleMode = Enum.ResamplerMode.Pixelated
+	layoutImg:SetAttribute("ZOffset", 11)
+	layoutImg.Parent = layoutPreview
+
+	local layoutArrowL = Instance.new("ImageButton")
+	layoutArrowL.Name = "LayoutArrowL"
+	layoutArrowL.Size = UDim2.fromOffset(14, 8)
+	layoutArrowL.Position = UDim2.fromOffset(64, 142)
+	layoutArrowL.BackgroundTransparency = 1
+	layoutArrowL.AutoButtonColor = false
+	RealV7SpriteCache.applySprite(layoutArrowL, "ui_chrome", "nav_glyph_back2")
+	layoutArrowL:SetAttribute("ZOffset", 11)
+	layoutArrowL.Parent = page2
+
+	local layoutArrowR = Instance.new("ImageButton")
+	layoutArrowR.Name = "LayoutArrowR"
+	layoutArrowR.Size = UDim2.fromOffset(14, 8)
+	layoutArrowR.Position = UDim2.fromOffset(264, 142)
+	layoutArrowR.BackgroundTransparency = 1
+	layoutArrowR.AutoButtonColor = false
+	RealV7SpriteCache.applySprite(layoutArrowR, "ui_chrome", "nav_glyph_back2")
+	layoutArrowR.Rotation = 180
+	layoutArrowR:SetAttribute("ZOffset", 11)
+	layoutArrowR.Parent = page2
+
+	local layoutSizeLbl = romLabel(page2, "LayoutSizeLbl", "Room size: 104 tiles", UDim2.fromOffset(150, 13), UDim2.fromOffset(96, 160), 11, ROM_COL.Text, true)
+
+	local btnPrev2 = romButton(page2, "RomPrev2", "Previous", 80, 19, 28, 216, 10)
+	local btnNext2 = romButton(page2, "RomNext2", "Next", 80, 19, 234, 216, 10)
+
+	local guestLayoutIds = RoomModels.GuestModelIds
+	local layoutIdx = 1
+	for i, id in ipairs(guestLayoutIds) do
+		if id == selectedModelId then
+			layoutIdx = i
+		end
 	end
 
-	local cpLbl = ClassicTheme.createLabel(createPanel, "CpLbl", "Max Visitors:", UDim2.fromOffset(120, 13), UDim2.fromOffset(10, 145), 10, true)
-	cpLbl:SetAttribute("ZOffset", 10)
-
-	local capButtons: { [number]: TextButton } = {}
-	for idx, cap in { 10, 25, 50 } do
-		local cb = createHabboBevelButton(
-			createPanel,
-			"Cap_" .. tostring(cap),
-			tostring(cap) .. " Habbos",
-			102,
-			19,
-			10 + (idx - 1) * 110,
-			159,
-			10
-		)
-		cb.TextSize = 10
-		capButtons[cap] = cb
+	local function refreshLayoutPage()
+		local mId = guestLayoutIds[layoutIdx]
+		selectedModelId = mId
+		local m = RoomModels[mId]
+		RealV7SpriteCache.applySprite(layoutImg, "ui_chrome", "nav_ico_roomomatic")
+		local w = if m ~= nil then 19 else 14
+		local h = if m ~= nil then 36 else 8
+		layoutImg.Size = UDim2.fromOffset(w, h)
+		layoutImg.Position = UDim2.fromOffset(math.floor((112 - w) / 2), math.floor((76 - h) / 2))
+		layoutSizeLbl.Text = "Room size: " .. tostring(roomTileCount(mId)) .. " tiles"
+		layoutArrowL.Visible = layoutIdx > 1
+		layoutArrowR.Visible = layoutIdx < #guestLayoutIds
 	end
+	refreshLayoutPage()
 
-	local statusLabel = ClassicTheme.createLabel(
-		createPanel,
-		"Status",
-		"",
-		UDim2.fromOffset(178, 16),
-		UDim2.fromOffset(10, 194),
-		10,
-		false,
-		ClassicTheme.Colors.RedFull
-	)
-	statusLabel:SetAttribute("ZOffset", 10)
+	layoutArrowL.MouseButton1Click:Connect(function()
+		layoutIdx = math.max(1, layoutIdx - 1)
+		refreshLayoutPage()
+	end)
+	layoutArrowR.MouseButton1Click:Connect(function()
+		layoutIdx = math.min(#guestLayoutIds, layoutIdx + 1)
+		refreshLayoutPage()
+	end)
+	btnPrev2.MouseButton1Click:Connect(function()
+		showCreatePage(1)
+	end)
+	btnNext2.MouseButton1Click:Connect(function()
+		showCreatePage(3)
+	end)
 
-	local submitBtn = createHabboBevelButton(createPanel, "CreateBtn", "Create & Enter Room", 140, 20, 192, 192, 10)
-	submitBtn.BackgroundColor3 = ClassicTheme.Colors.ButtonPrimary
-	submitBtn.TextColor3 = NAV_COL.TextWhite
+	-- ------------------------------------------------------------------------
+	-- PAGE 3: SECURITY  (3/3)
+	-- ------------------------------------------------------------------------
+	local page3Hdr = romLabel(page3, "RomPage3Hdr", "Security", UDim2.fromOffset(120, 13), UDim2.fromOffset(10, 30), 11, ROM_COL.Text, true)
+
+	local radioOpen = romRadio(page3, "RadioOpen", 18, 60, createDoorMode == "open", 10)
+	local radioOpenLbl = romLabel(page3, "RadioOpenLbl", "Door open", UDim2.fromOffset(80, 11), UDim2.fromOffset(34, 60), 11, ROM_COL.Text, false)
+	local radioLocked = romRadio(page3, "RadioLocked", 18, 78, createDoorMode == "locked", 10)
+	local radioLockedLbl = romLabel(page3, "RadioLockedLbl", "Door locked - visitors have to ring doorbell", UDim2.fromOffset(230, 11), UDim2.fromOffset(34, 78), 11, ROM_COL.Text, false)
+	local radioPass = romRadio(page3, "RadioPass", 18, 96, createDoorMode == "password", 10)
+	local radioPassLbl = romLabel(page3, "RadioPassLbl", "Password for selected", UDim2.fromOffset(130, 11), UDim2.fromOffset(34, 96), 11, ROM_COL.Text, false)
+
+	local function setDoorMode(mode: string)
+		createDoorMode = mode
+		RealV7SpriteCache.applySprite(radioOpen, "ui_chrome", if mode == "open" then "radio_on" else "radio_off")
+		RealV7SpriteCache.applySprite(radioLocked, "ui_chrome", if mode == "locked" then "radio_on" else "radio_off")
+		RealV7SpriteCache.applySprite(radioPass, "ui_chrome", if mode == "password" then "radio_on" else "radio_off")
+	end
+	radioOpen.MouseButton1Click:Connect(function() setDoorMode("open") end)
+	radioLocked.MouseButton1Click:Connect(function() setDoorMode("locked") end)
+	radioPass.MouseButton1Click:Connect(function() setDoorMode("password") end)
+
+	local chkFurniture = romCheckbox(page3, "ChkFurniture", 18, 122, createFurnitureMove, 10)
+	local chkFurnitureLbl = romLabel(page3, "ChkFurnitureLbl",
+		"Let other people move your furniture and place their own. (Furniture cannot be stolen.)",
+		UDim2.fromOffset(290, 22), UDim2.fromOffset(36, 120), 10, ROM_COL.Text, false)
+	local furnitureToggled = createFurnitureMove == true
+	chkFurniture.MouseButton1Click:Connect(function()
+		furnitureToggled = not furnitureToggled
+		createFurnitureMove = furnitureToggled
+		RealV7SpriteCache.applySprite(chkFurniture, "ui_chrome", if furnitureToggled then "checkbox_on" else "checkbox_off")
+	end)
+
+	local btnPrev3 = romButton(page3, "RomPrev3", "Previous", 80, 19, 28, 216, 10)
+	local btnDone3 = romButton(page3, "RomDone3", "Done", 80, 19, 234, 216, 10)
+
+	btnPrev3.MouseButton1Click:Connect(function()
+		showCreatePage(2)
+	end)
+	btnDone3.MouseButton1Click:Connect(function()
+		local rName = string.match(createName, "^%s*(.-)%s*$") or ""
+		if #rName < 2 then
+			showCreatePage(1)
+			return
+		end
+		callbacks.onCreateRoom(rName, createDesc, selectedModelId, selectedCap)
+		showCreatePage(4)
+	end)
+
+	-- ------------------------------------------------------------------------
+	-- PAGE 4: CONGRATULATIONS
+	-- ------------------------------------------------------------------------
+	local congratsText = romLabel(page4, "RomCongratsText",
+		"Congratulations! You're now the proud owner of your own Habbo Hotel room.",
+		UDim2.fromOffset(300, 24), UDim2.fromOffset(21, 70), 11, ROM_COL.Text, true)
+
+	local roomNameLbl = romLabel(page4, "RomRoomNameLbl", "Room name: " .. createName, UDim2.fromOffset(200, 13), UDim2.fromOffset(21, 100), 11, ROM_COL.TextMuted, false)
+
+	local btnDone4 = romButton(page4, "RomDone4", "Done", 80, 19, 28, 204, 10)
+	local btnGoRoom4 = romButton(page4, "RomGoRoom4", "Go to your room", 130, 19, 184, 204, 10)
+
+	btnDone4.MouseButton1Click:Connect(function()
+		self._creatingRoom = false
+		refreshRoomsSubView(self)
+	end)
+	btnGoRoom4.MouseButton1Click:Connect(function()
+		self._creatingRoom = false
+		refreshRoomsSubView(self)
+	end)
+
+	-- Initialize wizard to page 0
+	showCreatePage(0)
 
 	-- =========================================================================
 	-- 3. BOTTOM INFO / SELECTED ROOM DETAIL PANEL (y=310..412, Z=5 behind list card's r=6 bottom corners!)
@@ -2222,6 +2579,13 @@ function NavigatorWindow.new(
 		_roomsSubTab = "categories",
 		_selectedGuestCatId = nil,
 		_creatingRoom = false,
+		_createPage = createPage,
+		_createName = createName,
+		_createDesc = createDesc,
+		_createCategory = createCategory,
+		_createDisplayName = createDisplayName,
+		_createDoorMode = createDoorMode,
+		_createFurnitureMove = createFurnitureMove,
 		_hideFullRooms = false,
 		_searchQuery = "",
 		_rooms = {},
@@ -2271,13 +2635,11 @@ function NavigatorWindow.new(
 		_roomsScroll = roomsScroll,
 		_roomsScrollbar = roomsScrollbar,
 		_createPanel = createPanel,
-		_selectedModelId = "model_a",
-		_selectedCap = 25,
-		_modelButtons = modelButtons,
-		_capButtons = capButtons,
+		_selectedModelId = selectedModelId,
+		_selectedCap = selectedCap,
+		_createPages = createPages,
 		_nameInput = nameInput,
 		_descInput = descInput,
-		_statusLabel = statusLabel,
 		_infoPanel = infoPanel,
 		_infoArt = infoArt,
 		_infoArtBorder = infoArtBorder,
@@ -2362,13 +2724,9 @@ function NavigatorWindow.new(
 
 	createOwnRoomBtn.MouseButton1Click:Connect(function()
 		self._creatingRoom = true
+		showCreatePage(0)
 		refreshRoomsSubView(self)
 	end)
-	backCreateBtn.MouseButton1Click:Connect(function()
-		self._creatingRoom = false
-		refreshRoomsSubView(self)
-	end)
-
 	searchBox:GetPropertyChangedSignal("Text"):Connect(function()
 		self._searchQuery = searchBox.Text
 		if self._mainTab == "rooms" and self._roomsSubTab == "search" then
@@ -2379,34 +2737,6 @@ function NavigatorWindow.new(
 		self._searchQuery = searchBox.Text
 		callbacks.onRefresh()
 		refreshRoomsSubView(self)
-	end)
-
-	for mId, btn in modelButtons do
-		btn.MouseButton1Click:Connect(function()
-			self._selectedModelId = mId
-			refreshCreateSelectors(self)
-		end)
-	end
-	for cap, btn in capButtons do
-		btn.MouseButton1Click:Connect(function()
-			self._selectedCap = cap
-			refreshCreateSelectors(self)
-		end)
-	end
-
-	submitBtn.MouseButton1Click:Connect(function()
-		local rName = string.match(nameInput.Text, "^%s*(.-)%s*$") or ""
-		if #rName < 2 then
-			statusLabel.Text = "Enter a name (2+ chars)."
-			return
-		end
-		statusLabel.Text = ""
-		callbacks.onCreateRoom(rName, descInput.Text, self._selectedModelId, self._selectedCap)
-		nameInput.Text = ""
-		descInput.Text = ""
-		self._creatingRoom = false
-		self._roomsSubTab = "own"
-		refreshAll(self)
 	end)
 
 	infoGoBtn.MouseButton1Click:Connect(function()
