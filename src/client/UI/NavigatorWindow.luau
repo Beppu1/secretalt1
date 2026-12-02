@@ -1992,23 +1992,6 @@ function NavigatorWindow.new(
 
 	local roomsScrollbar = buildV7Scrollbar(roomsListCard, "RoomsScrollbar", roomsScroll, 320, 21, 212, 8)
 
-	-- =========================================================================
-	-- 2C. ROOM-O-MATIC WIZARD (5 pages, image-accurate to hh_roomomatic.cst)
-	--   Page 0: Intro / Welcome            (Cancel | Start)
-	--   Page 1: Create Your Own Room       (1/3)   (Cancel | 1/3 | Start)
-	--   Page 2: Choose the layout          (2/3)   (Previous | 2/3 | Next)
-	--   Page 3: Security                   (3/3)   (Previous | 3/3 | Done)
-	--   Page 4: Congratulations                       (Done | Go to your room)
-	-- =========================================================================
-	local ROM_COL = {
-		ScreenBg = Color3.fromRGB(30, 56, 22),
-		PanelBg = Color3.fromRGB(46, 78, 34),
-		Text = Color3.fromRGB(255, 255, 255),
-		TextMuted = Color3.fromRGB(186, 206, 178),
-		Title = Color3.fromRGB(244, 224, 130),
-		Bevel = Color3.fromRGB(14, 28, 10),
-	}
-
 	-- NOTE: NavigatorInstance 'self' does not exist yet during UI construction
 	-- (it is only assembled in the state table at the end of NavigatorWindow.new).
 	-- Use local wizard-state variables here; they are copied to self._create* below.
@@ -2022,72 +2005,9 @@ function NavigatorWindow.new(
 	local selectedModelId = "model_a"
 	local selectedCap = 25
 
-	local function romLabel(parent, name, text, size, position, textSize, color, bold, xAlign)
-		local lbl = ClassicTheme.createLabel(parent, name, text, size, position, textSize or 11, bold, color or ROM_COL.Text, xAlign)
-		lbl:SetAttribute("ZOffset", 9)
-		return lbl
-	end
-
-	local function romButton(parent, name, text, width, height, posX, posY, zOff)
-		local btn = createHabboBevelButton(parent, name, text, width, height, posX, posY, zOff)
-		btn.BackgroundColor3 = Color3.fromRGB(238, 238, 238)
-		return btn
-	end
-
-	local function romRadio(parent, name, posX, posY, selected, zOff)
-		local radio = Instance.new("ImageLabel")
-		radio.Name = name
-		radio.Size = UDim2.fromOffset(12, 12)
-		radio.Position = UDim2.fromOffset(posX, posY)
-		radio.BackgroundTransparency = 1
-		radio.ResampleMode = Enum.ResamplerMode.Pixelated
-		RealV7SpriteCache.applySprite(radio, "ui_chrome", if selected then "radio_on" else "radio_off")
-		radio:SetAttribute("ZOffset", zOff)
-		radio.Parent = parent
-		return radio
-	end
-
-	local function romCheckbox(parent, name, posX, posY, checked, zOff)
-		local box = Instance.new("ImageLabel")
-		box.Name = name
-		box.Size = UDim2.fromOffset(12, 12)
-		box.Position = UDim2.fromOffset(posX, posY)
-		box.BackgroundTransparency = 1
-		box.ResampleMode = Enum.ResamplerMode.Pixelated
-		RealV7SpriteCache.applySprite(box, "ui_chrome", if checked then "checkbox_on" else "checkbox_off")
-		box:SetAttribute("ZOffset", zOff)
-		box.Parent = parent
-		return box
-	end
-
-	local function roomTileCount(modelId: string): number
-		local m = RoomModels[modelId]
-		if m == nil then
-			return 0
-		end
-		local n = 0
-		for i = 1, #m.heightmap do
-			local c = m.heightmap:sub(i, i)
-			if c ~= "x" and c ~= "\n" and c ~= "\r" then
-				n += 1
-			end
-		end
-		return n
-	end
-
-	local function createPage(name: string): Frame
-		local page = Instance.new("Frame")
-		page.Name = name
-		page.Size = UDim2.fromOffset(342, 237)
-		page.Position = UDim2.fromOffset(0, 0)
-		page.BackgroundColor3 = ROM_COL.ScreenBg
-		page.BorderSizePixel = 0
-		page.Visible = false
-		page:SetAttribute("ZOffset", 9)
-		page.Parent = createPanel
-		return page
-	end
-
+	-- -------------------------------------------------------------------------
+	-- 2C. ROOM-O-MATIC CREATE GUEST ROOM VIEW
+	-- -------------------------------------------------------------------------
 	local createPanel = Instance.new("Frame")
 	createPanel.Name = "CreatePanel"
 	createPanel.Size = UDim2.fromOffset(342, 237)
